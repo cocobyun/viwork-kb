@@ -1,0 +1,721 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>코코의 업무 지식베이스</title>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #f5f6fa; font-family: 'Apple SD Gothic Neo', 'Malgun Gothic', sans-serif; }
+    ::-webkit-scrollbar { width: 6px; } ::-webkit-scrollbar-track { background: #f0f2fa; } ::-webkit-scrollbar-thumb { background: #c8cee8; border-radius: 3px; }
+
+    /* ── 모바일 반응형 ── */
+    @media (max-width: 640px) {
+      .hdr-inner { flex-direction: column !important; align-items: flex-start !important; gap: 10px; }
+      .hdr-btns  { width: 100%; justify-content: flex-end !important; }
+      .filter-row { padding: 10px 14px !important; }
+      .filter-row .search-input { min-width: 100% !important; width: 100% !important; }
+      .stats-grid  { grid-template-columns: repeat(2, 1fr) !important; }
+      .chart-grid  { grid-template-columns: 1fr !important; }
+      .side-panel  { position: fixed !important; top: 0 !important; right: 0 !important; bottom: 0 !important; left: 0 !important; width: 100% !important; max-height: 100vh !important; z-index: 500; box-shadow: -4px 0 24px rgba(0,0,0,0.18); }
+      .form-grid   { grid-template-columns: 1fr !important; }
+      .cl-item     { flex-wrap: wrap !important; }
+      .cl-item input[type="date"] { width: 100% !important; flex: none !important; }
+      .card-pad    { padding: 0 14px !important; }
+      .content-pad { padding: 14px !important; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel">
+    const { useState, useEffect, useRef } = React;
+    // ── CSS 차트 컴포넌트 (Recharts 불필요) ──
+    function CatChart({ data }) {
+      const total = data.reduce((s,d) => s+d.value, 0) || 1;
+      return (
+        <div style={{display:"flex",flexDirection:"column",gap:10,padding:"8px 0"}}>
+          {data.map(d => (
+            <div key={d.name}>
+              <div style={{display:"flex",justifyContent:"space-between",fontSize:11,marginBottom:3}}>
+                <span style={{color:d.color,fontWeight:700}}>{d.name}</span>
+                <span style={{color:"#888"}}>{d.value}건 ({Math.round(d.value/total*100)}%)</span>
+              </div>
+              <div style={{background:"#f0f2fa",borderRadius:99,height:8,overflow:"hidden"}}>
+                <div style={{width:`${Math.round(d.value/total*100)}%`,height:"100%",background:d.color,borderRadius:99,transition:"width 0.4s"}}/>
+              </div>
+            </div>
+          ))}
+        </div>
+      );
+    }
+    function MonthChart({ data }) {
+      const maxVal = Math.max(...data.map(d => d.count), 1);
+      return (
+        <div style={{display:"flex",alignItems:"flex-end",gap:6,height:130,paddingTop:8}}>
+          {data.map(d => (
+            <div key={d.month} style={{flex:1,display:"flex",flexDirection:"column",alignItems:"center",gap:3}}>
+              <span style={{fontSize:11,color:"#4f8ef7",fontWeight:700}}>{d.count}</span>
+              <div style={{width:"100%",background:"#4f8ef7",borderRadius:"4px 4px 0 0",height:`${Math.round(d.count/maxVal*72)}px`,minHeight:4,transition:"height 0.4s"}}/>
+              <span style={{fontSize:10,color:"#aab",whiteSpace:"nowrap"}}>{d.month}</span>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    const STORAGE_KEY = "viwork_kb_data_v6";
+    const STORAGE_KEY_OLD = "viwork_kb_data";
+
+    const categories = ["거버넌스", "컴플라이언스", "자금·비용", "데이터·시스템", "기타"];
+    const tipCategories = ["📊 업무 노하우 · 사고법", "📁 파일 경로 · URL 모음", "⌨️ 단축키 모음", "💡 엑셀 팁", "📋 지식"];
+    const categoryColor = { 거버넌스:"#4f8ef7", 컴플라이언스:"#f7804f", "자금·비용":"#4fc98e", "데이터·시스템":"#b84ff7", 기타:"#f7c94f" };
+    const checklistTypes = ["25일","31일","1영업일","2영업일","3영업일","4~9일","10일","14일","월말","월초","수시"];
+    const typeColor = { "25일":"#e879a0","31일":"#f7804f","1영업일":"#4f8ef7","2영업일":"#6c63ff","3영업일":"#b84ff7","4~9일":"#4fc98e","10일":"#f7c94f","14일":"#f76f6f","월말":"#f7804f","월초":"#4f8ef7","수시":"#4fc98e" };
+
+    const DEFAULT_CHECKLISTS = [
+      { id:1, title:"25일 마감 업무", type:"25일", tags:[], items:[{id:11,text:"고유재산보유현황 제출 (리스크팀)",done:false,deadline:""},{id:12,text:"업무보고서",done:false,deadline:""}]},
+      { id:2, title:"31일 마감 업무", type:"31일", tags:[], items:[{id:21,text:"금고관리 확인",done:false,deadline:""}]},
+      { id:3, title:"1영업일 업무", type:"1영업일", tags:[], items:[
+        {id:31,text:"일일리포트 작성 (D-2 잔고증명서 비교, 종속·focus 제외)",done:false,deadline:""},
+        {id:32,text:"수탁고추이 먼저 - 패키지 비교",done:false,deadline:""},
+        {id:33,text:"일임보수 확인",done:false,deadline:""},
+        {id:34,text:"잔고증명서 모아서 일일리포트와 비교",done:false,deadline:""},
+        {id:35,text:"삼성생명 공문발송",done:false,deadline:""},
+        {id:36,text:"하나증권 랩자문 수수료 세금계산서 발행 (분기)",done:false,deadline:""},
+        {id:37,text:"칼리오페, 사학연금 세금계산서 발행",done:false,deadline:""},
+        {id:38,text:"알리바바 분배금 확인",done:false,deadline:""},
+        {id:39,text:"포커스 200 분기 분배금 확인",done:false,deadline:""},
+      ]},
+      { id:4, title:"2영업일 업무", type:"2영업일", tags:[], items:[{id:41,text:"일일리포트·영업현황 전월 변경",done:false,deadline:""},{id:42,text:"월별증감현황 파악",done:false,deadline:""},{id:43,text:"프로핏 어빌리티 수익 작성",done:false,deadline:""}]},
+      { id:5, title:"3영업일 업무", type:"3영업일", tags:[], items:[{id:51,text:"영업현황 협회 전월 변경",done:false,deadline:""}]},
+      { id:6, title:"4~9일 업무", type:"4~9일", tags:[], items:[{id:61,text:"월간회의 자료 작성",done:false,deadline:""}]},
+      { id:7, title:"10일 마감 업무", type:"10일", tags:[], items:[{id:71,text:"고유재산 종속펀드·최소영업자본액 제출",done:false,deadline:""},{id:72,text:"수시공시(컴플) 내역 보고",done:false,deadline:""}]},
+      { id:8, title:"14일 마감 업무", type:"14일", tags:[], items:[{id:81,text:"월간회의 리마인드 메일 발송",done:false,deadline:""}]},
+    ];
+
+    const emptyData = { mistakes:[], manuals:[], notes:[], checklists:[], tips:[], itlogs:[] };
+
+    function mergeById(a, b) {
+      const map = {};
+      [...b,...a].forEach(i => { if(i.id) map[i.id] = i; });
+      return Object.values(map).sort((x,y) => (y.id||0)-(x.id||0));
+    }
+
+    function downloadJSON(data) {
+      const blob = new Blob([JSON.stringify(data, null, 2)], {type:"application/json"});
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "viwork_backup_" + new Date().toISOString().slice(0,10) + ".json";
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function triggerImportJSON(onImport) {
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = '.json';
+      input.onchange = e => {
+        const file = e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = ev => {
+          try {
+            const parsed = JSON.parse(ev.target.result);
+            onImport(parsed);
+          } catch {
+            alert('JSON 파일을 읽을 수 없어요. 올바른 백업 파일인지 확인해 주세요.');
+          }
+        };
+        reader.readAsText(file);
+      };
+      input.click();
+    }
+
+    // ── 공통 컴포넌트 ──
+    function Badge({ label, color }) {
+      const c = color || categoryColor[label] || "#888";
+      return <span style={{background:c+"22",color:c,border:`1px solid ${c}55`,borderRadius:6,padding:"2px 10px",fontSize:11,fontWeight:700}}>{label}</span>;
+    }
+    function TagBadge({ label, onClick }) {
+      return <span onClick={onClick} style={{background:"#f0f2fa",color:"#6678bb",border:"1px solid #dde2f0",borderRadius:6,padding:"2px 8px",fontSize:11,cursor:"pointer"}}>#{label}</span>;
+    }
+    function TagInput({ tags, onChange }) {
+      const [input, setInput] = useState("");
+      const add = () => { const t = input.trim().replace(/^#/,""); if(t && !tags.includes(t)) onChange([...tags, t]); setInput(""); };
+      return (
+        <div>
+          <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:6}}>
+            {tags.map(t => <span key={t} style={S.tag}>#{t} <span style={{cursor:"pointer",marginLeft:4}} onClick={()=>onChange(tags.filter(x=>x!==t))}>×</span></span>)}
+          </div>
+          <div style={{display:"flex",gap:6}}>
+            <input style={{...S.input,flex:1}} placeholder="태그 입력 후 Enter" value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter"){e.preventDefault();add();}}}/>
+            <button style={S.btnGhost} onClick={add}>추가</button>
+          </div>
+        </div>
+      );
+    }
+    function ImageUploader({ images, onChange }) {
+      const ref = useRef();
+      const handle = (files) => Array.from(files).forEach(f => {
+        if(!f.type.startsWith("image/")) return;
+        const r = new FileReader();
+        r.onload = e => onChange([...images, {id:Date.now()+Math.random(), src:e.target.result, name:f.name}]);
+        r.readAsDataURL(f);
+      });
+      return (
+        <div>
+          {images.length > 0 && <div style={{display:"flex",gap:8,flexWrap:"wrap",marginBottom:8}}>
+            {images.map(img => <div key={img.id} style={{position:"relative"}}>
+              <img src={img.src} style={{width:72,height:72,objectFit:"cover",borderRadius:8,border:"1px solid #dde2f0"}}/>
+              <button onClick={()=>onChange(images.filter(i=>i.id!==img.id))} style={{position:"absolute",top:-6,right:-6,background:"#f76f6f",color:"#fff",border:"none",borderRadius:"50%",width:18,height:18,fontSize:10,cursor:"pointer",lineHeight:"18px",padding:0}}>×</button>
+            </div>)}
+          </div>}
+          <button style={S.btnGhost} onClick={()=>ref.current.click()}>📎 사진 추가</button>
+          <input ref={ref} type="file" accept="image/*" multiple style={{display:"none"}} onChange={e=>handle(e.target.files)}/>
+        </div>
+      );
+    }
+    function ImageViewer({ images }) {
+      const [sel, setSel] = useState(null);
+      if(!images || !images.length) return null;
+      return (<>
+        <div style={{marginBottom:8}}>
+          <div style={{fontSize:11,fontWeight:700,color:"#888",marginBottom:6}}>🖼 첨부 ({images.length})</div>
+          <div style={{display:"flex",gap:8,flexWrap:"wrap"}}>
+            {images.map(img => <img key={img.id} src={img.src} onClick={()=>setSel(img)} style={{width:80,height:80,objectFit:"cover",borderRadius:8,border:"1px solid #dde2f0",cursor:"pointer"}}/>)}
+          </div>
+        </div>
+        {sel && <div onClick={()=>setSel(null)} style={{position:"fixed",inset:0,background:"rgba(0,0,0,0.75)",display:"flex",alignItems:"center",justifyContent:"center",zIndex:1000}}>
+          <div onClick={e=>e.stopPropagation()} style={{position:"relative"}}>
+            <img src={sel.src} style={{maxWidth:"90vw",maxHeight:"85vh",borderRadius:12}}/>
+            <button onClick={()=>setSel(null)} style={{position:"absolute",top:-14,right:-14,background:"#fff",border:"none",borderRadius:"50%",width:28,height:28,fontSize:16,cursor:"pointer"}}>×</button>
+          </div>
+        </div>}
+      </>);
+    }
+    function Row({ label, value, pre }) {
+      return <div style={{marginBottom:10}}>
+        <div style={{fontSize:11,fontWeight:700,color:"#888",marginBottom:3}}>{label}</div>
+        <div style={{fontSize:13,color:"#333",lineHeight:1.7,whiteSpace:pre?"pre-line":"normal"}}>{value}</div>
+      </div>;
+    }
+    function ProgressBar({ done, total }) {
+      const pct = total === 0 ? 0 : Math.round((done/total)*100);
+      const color = pct===100?"#4fc98e":pct>=50?"#4f8ef7":"#f7804f";
+      return <div style={{marginTop:10}}>
+        <div style={{display:"flex",justifyContent:"space-between",fontSize:11,color:"#888",marginBottom:4}}>
+          <span>{done}/{total} 완료</span><span style={{color,fontWeight:700}}>{pct}%</span>
+        </div>
+        <div style={{background:"#f0f2fa",borderRadius:99,height:6,overflow:"hidden"}}>
+          <div style={{width:`${pct}%`,height:"100%",background:color,borderRadius:99,transition:"width 0.3s"}}/>
+        </div>
+      </div>;
+    }
+
+    // ── Generic Form ──
+    function GenericForm({ onSave, onCancel, initial, schema, defaultValues }) {
+      const [form, setForm] = useState(initial || {...defaultValues, date:new Date().toISOString().slice(0,10), tags:[], images:[]});
+      const set = k => e => setForm(f => ({...f, [k]:e.target.value}));
+      return (
+        <div style={S.formCard}>
+          {schema.map(f => <div key={f.key}>
+            <label style={S.label}>{f.label}</label>
+            {f.type==="select"
+              ? <select style={S.input} value={form[f.key]||""} onChange={set(f.key)}>{(f.options||[]).map(o=><option key={o}>{o}</option>)}</select>
+              : f.type==="textarea"
+              ? <textarea style={S.textarea} rows={f.rows||3} placeholder={f.placeholder||""} value={form[f.key]||""} onChange={set(f.key)}/>
+              : <input style={S.input} type={f.type||"text"} placeholder={f.placeholder||""} value={form[f.key]||""} onChange={set(f.key)}/>
+            }
+          </div>)}
+          <label style={S.label}>태그</label>
+          <TagInput tags={form.tags||[]} onChange={t=>setForm(f=>({...f,tags:t}))}/>
+          <label style={S.label}>사진 첨부</label>
+          <ImageUploader images={form.images||[]} onChange={imgs=>setForm(f=>({...f,images:imgs}))}/>
+          <div style={{display:"flex",gap:10,marginTop:8}}>
+            <button style={S.btnPrimary} onClick={()=>form.title&&onSave(form)}>저장</button>
+            <button style={S.btnGhost} onClick={onCancel}>취소</button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── 각 탭 폼 ──
+    const MistakeForm = p => <GenericForm {...p} defaultValues={{category:"거버넌스",title:"",situation:"",cause:"",solution:"",prevent:""}} schema={[{key:"date",label:"날짜",type:"date"},{key:"category",label:"영역",type:"select",options:categories},{key:"title",label:"실수 제목",placeholder:"예: 협회 공시 등록 절차 미숙"},{key:"situation",label:"상황",type:"textarea",rows:2},{key:"cause",label:"원인",type:"textarea",rows:2},{key:"solution",label:"해결 방법",type:"textarea",rows:2},{key:"prevent",label:"재발 방지책",type:"textarea",rows:2}]}/>;
+    const NoteForm    = p => <GenericForm {...p} defaultValues={{category:"거버넌스",title:"",special:"",learned:"",memo:""}} schema={[{key:"date",label:"날짜",type:"date"},{key:"category",label:"카테고리",type:"select",options:categories},{key:"title",label:"제목",placeholder:"예: 분기보고서 제출 완료"},{key:"special",label:"📌 오늘의 특이사항",type:"textarea",rows:4},{key:"learned",label:"💡 배운 점",type:"textarea",rows:3},{key:"memo",label:"📎 기타 메모",type:"textarea",rows:2}]}/>;
+    const TipForm     = p => <GenericForm {...p} defaultValues={{category:"📊 업무 노하우 · 사고법",title:"",content:"",source:""}} schema={[{key:"date",label:"날짜",type:"date"},{key:"category",label:"카테고리",type:"select",options:tipCategories},{key:"title",label:"팁 제목",placeholder:"예: AITAS 단축키"},{key:"content",label:"💡 내용",type:"textarea",rows:4},{key:"source",label:"출처",placeholder:"예: 선임 알려줌"}]}/>;
+    const ITLogForm   = p => <GenericForm {...p} defaultValues={{category:"데이터·시스템",title:"",system:"",problem:"",solution:""}} schema={[{key:"date",label:"날짜",type:"date"},{key:"category",label:"카테고리",type:"select",options:categories},{key:"title",label:"문제 제목",placeholder:"예: HINTS 로그인 오류"},{key:"system",label:"시스템",placeholder:"예: AITAS, HINTS, MMS"},{key:"problem",label:"🔴 문제 상황",type:"textarea",rows:3},{key:"solution",label:"✅ 해결 방법",type:"textarea",rows:3}]}/>;
+
+    // ── 매뉴얼 폼 ──
+    function ManualForm({ onSave, onCancel, initial, allNotes }) {
+      const [form, setForm] = useState(initial || {date:new Date().toISOString().slice(0,10), category:"거버넌스", title:"", overview:"", steps:"", references:"", notes:"", tags:[], images:[], linkedNotes:[]});
+      const [noteSearch, setNoteSearch] = useState("");
+      const [showDD, setShowDD] = useState(false);
+      const set = k => e => setForm(f => ({...f, [k]:e.target.value}));
+      const linked = form.linkedNotes || [];
+      const ddNotes = (allNotes||[]).filter(n => !linked.includes(n.id) && (!noteSearch || n.title.includes(noteSearch)));
+      return (
+        <div style={S.formCard}>
+          <div className="form-grid" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:4}}>
+            <div><label style={S.label}>날짜</label><input style={S.input} type="date" value={form.date} onChange={set("date")}/></div>
+            <div><label style={S.label}>영역</label><select style={S.input} value={form.category} onChange={set("category")}>{categories.map(c=><option key={c}>{c}</option>)}</select></div>
+          </div>
+          <label style={S.label}>매뉴얼 제목</label>
+          <input style={S.input} placeholder="예: 주주총회 공시 업로드 절차" value={form.title} onChange={set("title")}/>
+          <label style={S.label}>개요</label>
+          <textarea style={S.textarea} rows={2} value={form.overview} onChange={set("overview")}/>
+          <label style={S.label}>단계별 절차</label>
+          <textarea style={S.textarea} rows={5} value={form.steps} onChange={set("steps")}/>
+          <label style={S.label}>근거 조항</label>
+          <textarea style={S.textarea} rows={2} value={form.references} onChange={set("references")}/>
+          <label style={S.label}>주의사항</label>
+          <textarea style={S.textarea} rows={2} value={form.notes} onChange={set("notes")}/>
+          <label style={S.label}>📝 연관 노트</label>
+          <div style={{position:"relative"}}>
+            {linked.length > 0 && <div style={{display:"flex",flexWrap:"wrap",gap:6,marginBottom:8}}>
+              {linked.map(id => {
+                const n = (allNotes||[]).find(x => x.id===id);
+                return n ? <span key={id} style={{...S.tag,display:"flex",alignItems:"center",gap:4}}>📝 {n.title} <span style={{cursor:"pointer",opacity:0.6}} onClick={()=>setForm(f=>({...f,linkedNotes:linked.filter(x=>x!==id)}))}>×</span></span> : null;
+              })}
+            </div>}
+            <input style={S.input} placeholder="노트 검색..." value={noteSearch}
+              onChange={e=>{setNoteSearch(e.target.value); setShowDD(true);}}
+              onFocus={()=>setShowDD(true)}
+              onBlur={()=>setTimeout(()=>setShowDD(false), 200)}
+            />
+            {showDD && ddNotes.length > 0 && <div style={{position:"absolute",top:"100%",left:0,right:0,background:"#fff",border:"1px solid #dde2f0",borderRadius:8,zIndex:100,maxHeight:180,overflowY:"auto",boxShadow:"0 4px 16px rgba(0,0,0,0.1)"}}>
+              {ddNotes.map(n => <div key={n.id} onMouseDown={()=>{setForm(f=>({...f,linkedNotes:[...linked,n.id]})); setNoteSearch(""); setShowDD(false);}} style={{padding:"8px 14px",fontSize:13,cursor:"pointer",borderBottom:"1px solid #f0f2fa"}}>
+                📝 {n.title} <span style={{fontSize:11,color:"#aab",marginLeft:6}}>{n.date}</span>
+              </div>)}
+            </div>}
+          </div>
+          <label style={S.label}>태그</label>
+          <TagInput tags={form.tags||[]} onChange={t=>setForm(f=>({...f,tags:t}))}/>
+          <label style={S.label}>사진 첨부</label>
+          <ImageUploader images={form.images||[]} onChange={imgs=>setForm(f=>({...f,images:imgs}))}/>
+          <div style={{display:"flex",gap:10,marginTop:8}}>
+            <button style={S.btnPrimary} onClick={()=>form.title&&onSave(form)}>저장</button>
+            <button style={S.btnGhost} onClick={onCancel}>취소</button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── 체크리스트 폼 ──
+    function ChecklistForm({ onSave, onCancel, initial }) {
+      const [form, setForm] = useState(initial || {title:"", type:"1영업일", items:[{id:Date.now(),text:"",done:false,deadline:""}], tags:[]});
+      const set = k => e => setForm(f => ({...f, [k]:e.target.value}));
+      return (
+        <div style={S.formCard}>
+          <div className="form-grid" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:12,marginBottom:4}}>
+            <div><label style={S.label}>제목</label><input style={S.input} placeholder="예: 1영업일 체크리스트" value={form.title} onChange={set("title")}/></div>
+            <div><label style={S.label}>타입</label><select style={S.input} value={form.type} onChange={set("type")}>{checklistTypes.map(t=><option key={t}>{t}</option>)}</select></div>
+          </div>
+          <label style={S.label}>체크 항목</label>
+          <div style={{display:"flex",flexDirection:"column",gap:6}}>
+            {form.items.map((it,idx) => <div key={it.id} className="cl-item" style={{display:"flex",gap:6,alignItems:"center"}}>
+              <span style={{fontSize:11,color:"#bbb",minWidth:18}}>{idx+1}</span>
+              <input style={{...S.input,flex:1}} value={it.text} onChange={e=>setForm(f=>({...f,items:f.items.map(i=>i.id===it.id?{...i,text:e.target.value}:i)}))}/>
+              <input style={{...S.input,width:110}} type="date" value={it.deadline} onChange={e=>setForm(f=>({...f,items:f.items.map(i=>i.id===it.id?{...i,deadline:e.target.value}:i)}))}/>
+              <button style={{...S.btnSmall,color:"#f76f6f"}} onClick={()=>setForm(f=>({...f,items:f.items.filter(i=>i.id!==it.id)}))}>×</button>
+            </div>)}
+            <button style={{...S.btnGhost,alignSelf:"flex-start",fontSize:12}} onClick={()=>setForm(f=>({...f,items:[...f.items,{id:Date.now(),text:"",done:false,deadline:""}]}))}>+ 항목 추가</button>
+          </div>
+          <label style={S.label}>태그</label>
+          <TagInput tags={form.tags||[]} onChange={t=>setForm(f=>({...f,tags:t}))}/>
+          <div style={{display:"flex",gap:10,marginTop:8}}>
+            <button style={S.btnPrimary} onClick={()=>form.title&&onSave(form)}>저장</button>
+            <button style={S.btnGhost} onClick={onCancel}>취소</button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── 카드 ──
+    function SimpleCard({ item, onEdit, onDelete, onTagClick, fields, accentColor }) {
+      const [open, setOpen] = useState(false);
+      return (
+        <div style={{...S.card, borderLeft:`3px solid ${accentColor||"#e0e4f0"}`}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+              {item.category && <Badge label={item.category}/>}
+              <span style={S.cardTitle}>{item.title}</span>
+              {(item.images||[]).length > 0 && <span style={{fontSize:11,color:"#aab"}}>🖼{item.images.length}</span>}
+            </div>
+            <span style={S.cardDate}>{item.date||""}</span>
+          </div>
+          {!open && fields[0] && item[fields[0].key] && <div style={{fontSize:12,color:"#778",marginTop:8,lineHeight:1.6,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical"}}>{item[fields[0].key]}</div>}
+          {(item.tags||[]).length > 0 && <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>{item.tags.map(t=><TagBadge key={t} label={t} onClick={()=>onTagClick(t)}/>)}</div>}
+          {open && <div style={S.cardBody}>
+            {fields.map(f => item[f.key] && <Row key={f.key} label={f.label} value={item[f.key]} pre={f.pre}/>)}
+            <ImageViewer images={item.images}/>
+          </div>}
+          <div style={{display:"flex",gap:8,marginTop:10}}>
+            <button style={S.btnSmall} onClick={()=>setOpen(v=>!v)}>{open?"접기":"상세보기"}</button>
+            <button style={S.btnSmall} onClick={onEdit}>수정</button>
+            <button style={{...S.btnSmall,color:"#f76f6f"}} onClick={onDelete}>삭제</button>
+          </div>
+        </div>
+      );
+    }
+
+    function ManualCard({ item, onEdit, onDelete, onTagClick, allNotes, onOpenNote }) {
+      const [open, setOpen] = useState(false);
+      const linked = (item.linkedNotes||[]).map(id => (allNotes||[]).find(n=>n.id===id)).filter(Boolean);
+      return (
+        <div style={{...S.card, borderLeft:"3px solid #4f8ef7"}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+              <Badge label={item.category}/>
+              <span style={S.cardTitle}>{item.title}</span>
+              {(item.images||[]).length > 0 && <span style={{fontSize:11,color:"#aab"}}>🖼{item.images.length}</span>}
+              {linked.length > 0 && <span style={{fontSize:11,color:"#6c63ff"}}>📝{linked.length}</span>}
+            </div>
+            <span style={S.cardDate}>{item.date||""}</span>
+          </div>
+          {!open && item.overview && <div style={{fontSize:12,color:"#778",marginTop:8,lineHeight:1.6,overflow:"hidden",display:"-webkit-box",WebkitLineClamp:2,WebkitBoxOrient:"vertical"}}>{item.overview}</div>}
+          {(item.tags||[]).length > 0 && <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>{item.tags.map(t=><TagBadge key={t} label={t} onClick={()=>onTagClick(t)}/>)}</div>}
+          {open && <div style={S.cardBody}>
+            {item.overview && <Row label="📌 개요" value={item.overview}/>}
+            {item.steps && <Row label="📝 절차" value={item.steps} pre/>}
+            {item.references && <Row label="📖 근거" value={item.references}/>}
+            {item.notes && <Row label="⚠️ 주의" value={item.notes}/>}
+            {linked.length > 0 && <div style={{marginBottom:10}}>
+              <div style={{fontSize:11,fontWeight:700,color:"#888",marginBottom:6}}>📝 연관 노트</div>
+              <div style={{display:"flex",flexWrap:"wrap",gap:6}}>
+                {linked.map(n => <button key={n.id} onClick={()=>onOpenNote(n)} style={{background:"#f0f0ff",color:"#6c63ff",border:"1px solid #d0d0ff",borderRadius:7,padding:"4px 12px",fontSize:12,cursor:"pointer",fontWeight:600}}>📝 {n.title}</button>)}
+              </div>
+            </div>}
+            <ImageViewer images={item.images}/>
+          </div>}
+          <div style={{display:"flex",gap:8,marginTop:10}}>
+            <button style={S.btnSmall} onClick={()=>setOpen(v=>!v)}>{open?"접기":"상세보기"}</button>
+            <button style={S.btnSmall} onClick={onEdit}>수정</button>
+            <button style={{...S.btnSmall,color:"#f76f6f"}} onClick={onDelete}>삭제</button>
+          </div>
+        </div>
+      );
+    }
+
+    function ChecklistCard({ item, onEdit, onDelete, onToggle, onTagClick }) {
+      const [open, setOpen] = useState(false);
+      const done = (item.items||[]).filter(i=>i.done).length;
+      const total = (item.items||[]).length;
+      const tc = typeColor[item.type]||"#888";
+      return (
+        <div style={{...S.card, borderLeft:`3px solid ${tc}`}}>
+          <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start"}}>
+            <div style={{display:"flex",gap:8,alignItems:"center",flexWrap:"wrap"}}>
+              <Badge label={item.type} color={tc}/>
+              <span style={S.cardTitle}>{item.title}</span>
+            </div>
+            <button style={S.btnSmall} onClick={()=>{if(confirm("모두 미완료로 초기화할까요?")) onToggle(item.id,"reset")}}>초기화</button>
+          </div>
+          <ProgressBar done={done} total={total}/>
+          {(item.tags||[]).length > 0 && <div style={{display:"flex",gap:6,flexWrap:"wrap",marginTop:8}}>{item.tags.map(t=><TagBadge key={t} label={t} onClick={()=>onTagClick(t)}/>)}</div>}
+          {open && <div style={{...S.cardBody,display:"flex",flexDirection:"column",gap:6}}>
+            {(item.items||[]).map(it => <div key={it.id} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 10px",background:it.done?"#f6fdf9":"#fafbff",borderRadius:8,border:`1px solid ${it.done?"#b6e8d0":"#e8ecf8"}`}}>
+              <input type="checkbox" checked={it.done} onChange={()=>onToggle(item.id,it.id)} style={{width:16,height:16,cursor:"pointer",accentColor:"#4fc98e"}}/>
+              <span style={{flex:1,fontSize:13,color:it.done?"#aaa":"#333",textDecoration:it.done?"line-through":"none"}}>{it.text}</span>
+              {it.deadline && <span style={{fontSize:11,color:"#bbb"}}>~{it.deadline}</span>}
+            </div>)}
+          </div>}
+          <div style={{display:"flex",gap:8,marginTop:10}}>
+            <button style={S.btnSmall} onClick={()=>setOpen(v=>!v)}>{open?"접기":"체크하기"}</button>
+            <button style={S.btnSmall} onClick={onEdit}>수정</button>
+            <button style={{...S.btnSmall,color:"#f76f6f"}} onClick={onDelete}>삭제</button>
+          </div>
+        </div>
+      );
+    }
+
+    // ── 대시보드 ──
+    function Dashboard({ data }) {
+      const catCount = categories.map(c=>({name:c, value:(data.mistakes||[]).filter(m=>m.category===c).length, color:categoryColor[c]})).filter(d=>d.value>0);
+      const monthMap = {};
+      (data.mistakes||[]).forEach(m => { const mo=(m.date||"").slice(0,7)||"?"; monthMap[mo]=(monthMap[mo]||0)+1; });
+      const monthData = Object.entries(monthMap).sort().slice(-6).map(([m,c])=>({month:m.slice(5)+"월",count:c}));
+      const clDone = (data.checklists||[]).reduce((s,cl)=>s+(cl.items||[]).filter(i=>i.done).length,0);
+      const clTotal = (data.checklists||[]).reduce((s,cl)=>s+(cl.items||[]).length,0);
+      const stats = [{label:"실수",v:(data.mistakes||[]).length,icon:"🚨"},{label:"매뉴얼",v:(data.manuals||[]).length,icon:"📘"},{label:"노트",v:(data.notes||[]).length,icon:"📝"},{label:"체크",v:(data.checklists||[]).length,icon:"✅"},{label:"팁",v:(data.tips||[]).length,icon:"💡"},{label:"IT",v:(data.itlogs||[]).length,icon:"🖥"}];
+      return (
+        <div style={{padding:"20px 24px",display:"flex",flexDirection:"column",gap:16}}>
+          <div className="stats-grid" style={{display:"grid",gridTemplateColumns:"repeat(3,1fr)",gap:10}}>
+            {stats.map(s => <div key={s.label} style={{background:"#fff",border:"1px solid #e0e4f0",borderRadius:12,padding:"12px",textAlign:"center"}}>
+              <div style={{fontSize:18}}>{s.icon}</div>
+              <div style={{fontSize:22,fontWeight:800,color:"#4f8ef7",marginTop:2}}>{s.v}</div>
+              <div style={{fontSize:11,color:"#888",marginTop:1}}>{s.label}</div>
+            </div>)}
+          </div>
+          {clTotal > 0 && <div style={S.chartCard}><div style={S.chartTitle}>✅ 체크리스트 달성률</div><ProgressBar done={clDone} total={clTotal}/></div>}
+          <div className="chart-grid" style={{display:"grid",gridTemplateColumns:"1fr 1fr",gap:14}}>
+            <div style={S.chartCard}>
+              <div style={S.chartTitle}>영역별 실수</div>
+              {catCount.length===0 ? <div style={{textAlign:"center",color:"#ccc",fontSize:12,padding:"30px 0"}}>데이터 없음</div>
+              : <CatChart data={catCount}/>}
+            </div>
+            <div style={S.chartCard}>
+              <div style={S.chartTitle}>월별 실수 추이</div>
+              {monthData.length===0 ? <div style={{textAlign:"center",color:"#ccc",fontSize:12,padding:"30px 0"}}>데이터 없음</div>
+              : <MonthChart data={monthData}/>}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── AI 검색 (로컬 안내) ──
+    function AISearch({ data, onExport }) {
+      const [query, setQuery] = useState("");
+      const handleSearch = () => {
+        if (!query.trim()) return;
+        const ctx = [
+          "=== 실수 ===", ...(data.mistakes||[]).map(m=>`[${m.date}][${m.category}] ${m.title} / 상황:${m.situation} / 원인:${m.cause} / 해결:${m.solution}`),
+          "=== 매뉴얼 ===", ...(data.manuals||[]).map(m=>`[${m.date}][${m.category}] ${m.title} / 절차:${m.steps}`),
+          "=== 팁 ===", ...(data.tips||[]).map(t=>`[${t.date}] ${t.title}: ${t.content}`),
+          "=== IT로그 ===", ...(data.itlogs||[]).map(l=>`[${l.date}][${l.system}] ${l.title} / 문제:${l.problem} / 해결:${l.solution}`),
+          "=== 노트 ===", ...(data.notes||[]).map(n=>`[${n.date}] ${n.title}: ${n.special}`),
+        ].join("\n");
+        const prompt = encodeURIComponent(`아래는 내 업무 지식베이스 기록이에요. 이 내용을 바탕으로 "${query}"에 대해 답해주세요.\n\n${ctx.slice(0, 8000)}`);
+        alert(`📋 아래 순서로 Claude에게 질문하세요:\n\n1. "⬇️ 백업" 버튼으로 JSON 다운로드\n2. claude.ai 열기\n3. JSON 파일 첨부 후 질문 입력\n\n질문: "${query}"`);
+      };
+      return (
+        <div style={{padding:"20px 24px"}}>
+          <div style={{background:"linear-gradient(135deg,#4f8ef711,#b84ff711)",border:"1px solid #4f8ef733",borderRadius:14,padding:"18px 20px",marginBottom:16}}>
+            <div style={{fontSize:14,fontWeight:800,color:"#4f8ef7",marginBottom:4}}>🤖 AI 검색</div>
+            <div style={{fontSize:12,color:"#778",marginBottom:12}}>질문 입력 후 검색 → Claude 채팅에서 JSON 첨부해 질문하세요</div>
+            <div style={{display:"flex",gap:10}}>
+              <input style={{...S.input,flex:1}} placeholder='예: "HINTS 오류 해결법"' value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==="Enter") handleSearch();}}/>
+              <button style={{...S.btnPrimary,whiteSpace:"nowrap"}} onClick={handleSearch}>검색</button>
+            </div>
+            <div style={{display:"flex",gap:8,marginTop:8,flexWrap:"wrap"}}>
+              {["HINTS 오류","월초 업무","공시 관련 실수","최근 팁"].map(q => <button key={q} style={S.suggBtn} onClick={()=>setQuery(q)}>{q}</button>)}
+            </div>
+          </div>
+          <div style={{background:"#fff",border:"1px solid #e0e4f0",borderRadius:12,padding:"16px 18px"}}>
+            <div style={{fontSize:13,fontWeight:700,color:"#4f8ef7",marginBottom:8}}>💡 AI 검색 사용법</div>
+            <ol style={{fontSize:13,color:"#555",lineHeight:2,paddingLeft:20}}>
+              <li>위에서 질문을 입력하고 검색 버튼 클릭</li>
+              <li>오른쪽 상단 <strong>⬇️ 백업</strong> 버튼으로 JSON 파일 다운로드</li>
+              <li><strong>claude.ai</strong> 열기 → 새 대화 시작</li>
+              <li>JSON 파일 첨부 후 질문 붙여넣기</li>
+            </ol>
+            <div style={{marginTop:12,padding:"10px 14px",background:"#f0f7ff",borderRadius:8,fontSize:12,color:"#4f8ef7"}}>
+              📌 이 앱의 모든 데이터는 자동으로 이 브라우저에 저장됩니다. Claude와 무관하게 작동해요.
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── 탭 설정 ──
+    const TAB_CONFIG = {
+      mistakes:  {label:"🚨 실수",   key:"mistakes",   Form:MistakeForm,  fields:[{key:"situation",label:"📋 상황"},{key:"cause",label:"❓ 원인"},{key:"solution",label:"✅ 해결"},{key:"prevent",label:"🛡 재발방지"}], accent:"#f7804f", filterBy:"category"},
+      manuals:   {label:"📘 매뉴얼", key:"manuals",    Form:ManualForm,   fields:[], accent:"#4f8ef7", filterBy:"category"},
+      notes:     {label:"📝 노트",   key:"notes",      Form:NoteForm,     fields:[{key:"special",label:"📌 특이사항",pre:true},{key:"learned",label:"💡 배운점",pre:true},{key:"memo",label:"📎 메모",pre:true}], accent:"#6c63ff", filterBy:"category"},
+      checklists:{label:"✅ 체크",   key:"checklists", Form:ChecklistForm,fields:[], accent:"#4fc98e", filterBy:"type"},
+      tips:      {label:"💡 팁",     key:"tips",       Form:TipForm,      fields:[{key:"content",label:"💡 내용",pre:true},{key:"source",label:"📖 출처"}], accent:"#f7c94f", filterBy:"tipCategory"},
+      itlogs:    {label:"🖥 IT",     key:"itlogs",     Form:ITLogForm,    fields:[{key:"system",label:"🖥 시스템"},{key:"problem",label:"🔴 문제",pre:true},{key:"solution",label:"✅ 해결",pre:true}], accent:"#b84ff7", filterBy:"category"},
+      dashboard: {label:"📊 현황",   key:null},
+      ai:        {label:"🤖 AI",     key:null},
+    };
+
+    // ── 메인 ──
+    function App() {
+      const [data, setData] = useState(emptyData);
+      const [loading, setLoading] = useState(true);
+      const [tab, setTab] = useState("checklists");
+      const [showForm, setShowForm] = useState(false);
+      const [editId, setEditId] = useState(null);
+      const [filterVal, setFilterVal] = useState("전체");
+      const [filterTag, setFilterTag] = useState("");
+      const [search, setSearch] = useState("");
+      const [sideNote, setSideNote] = useState(null);
+      const [importMsg, setImportMsg] = useState("");
+
+      useEffect(() => {
+        try {
+          let v6 = null, old = null;
+          const raw6 = localStorage.getItem(STORAGE_KEY);
+          const rawOld = localStorage.getItem(STORAGE_KEY_OLD);
+          if (raw6) v6 = JSON.parse(raw6);
+          if (rawOld) old = JSON.parse(rawOld);
+          if (v6) {
+            setData({...emptyData, ...v6,
+              mistakes: mergeById(v6.mistakes||[], old?.mistakes||[]),
+              manuals:  mergeById(v6.manuals||[],  old?.manuals||[]),
+              notes:    mergeById(v6.notes||[],    old?.notes||[]),
+            });
+          } else if (old) {
+            setData({...emptyData, mistakes:old.mistakes||[], manuals:old.manuals||[], notes:old.notes||[], checklists:DEFAULT_CHECKLISTS});
+          } else {
+            setData({...emptyData, checklists:DEFAULT_CHECKLISTS});
+          }
+        } catch(e) {
+          setData({...emptyData, checklists:DEFAULT_CHECKLISTS});
+        }
+        setLoading(false);
+      }, []);
+
+      const save = (nd) => {
+        setData(nd);
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(nd)); } catch(e) {}
+      };
+
+      const handleImport = (imported) => {
+        const merged = {
+          ...emptyData,
+          ...imported,
+          mistakes:  mergeById(imported.mistakes||[],  data.mistakes||[]),
+          manuals:   mergeById(imported.manuals||[],   data.manuals||[]),
+          notes:     mergeById(imported.notes||[],     data.notes||[]),
+          checklists: imported.checklists?.length ? imported.checklists : data.checklists,
+          tips:      mergeById(imported.tips||[],      data.tips||[]),
+          itlogs:    mergeById(imported.itlogs||[],    data.itlogs||[]),
+        };
+        save(merged);
+        const total = Object.values(merged).flat().filter(x => x?.id).length;
+        setImportMsg(`✅ 불러오기 완료! 총 ${total}개 항목이 저장되었어요.`);
+        setTimeout(() => setImportMsg(""), 4000);
+      };
+
+      const addItem = (key, item) => { save({...data, [key]:[{...item, id:Date.now()}, ...(data[key]||[])]}); setShowForm(false); };
+      const updateItem = (key, item) => { save({...data, [key]:(data[key]||[]).map(i=>i.id===item.id?item:i)}); setEditId(null); };
+      const deleteItem = (key, id) => { if(confirm("삭제할까요?")) save({...data, [key]:(data[key]||[]).filter(i=>i.id!==id)}); };
+      const toggleCheck = (clId, itemId) => {
+        const updated = (data.checklists||[]).map(cl => cl.id!==clId ? cl : {
+          ...cl, items: itemId==="reset" ? cl.items.map(i=>({...i,done:false})) : cl.items.map(i=>i.id===itemId?{...i,done:!i.done}:i)
+        });
+        save({...data, checklists:updated});
+      };
+
+      const cfg = TAB_CONFIG[tab];
+      const isListTab = !!(cfg && cfg.key);
+      const totalAll = Object.values(TAB_CONFIG).filter(c=>c.key).reduce((s,c)=>s+(data[c.key]||[]).length, 0);
+      const filterOptions = cfg?.filterBy==="type" ? checklistTypes : cfg?.filterBy==="tipCategory" ? tipCategories : categories;
+      const filtered = (isListTab ? (data[cfg.key]||[]) : []).filter(i => {
+        const fOk = filterVal==="전체" || i.category===filterVal || i.type===filterVal;
+        const tOk = !filterTag || (i.tags||[]).includes(filterTag);
+        const sOk = !search || i.title.includes(search) || (i.problem||i.content||i.special||"").includes(search);
+        return fOk && tOk && sOk;
+      });
+
+      if(loading) return <div style={{minHeight:"100vh",background:"#f5f6fa",display:"flex",alignItems:"center",justifyContent:"center",color:"#aab",fontSize:14}}>불러오는 중...</div>;
+
+      return (
+        <div style={{...S.root, display:"flex"}}>
+          <div style={{flex:1, minWidth:0}}>
+            {/* 헤더 */}
+            <div style={{background:"linear-gradient(135deg,#fff 0%,#eef1fb 100%)",borderBottom:"1px solid #e0e4f0",padding:"18px 24px"}}>
+              <div className="hdr-inner" style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+                <div>
+                  <div style={{display:"flex",alignItems:"center",gap:10}}>
+                    <span style={{fontSize:20}}>📂</span>
+                    <span style={{fontSize:18,fontWeight:800,color:"#1a1a2e",letterSpacing:-0.5}}>코코의 업무 지식베이스</span>
+                  </div>
+                  <div style={{fontSize:11,color:"#9aa",marginTop:3,marginLeft:30}}>VI Asset Management · 전체 {totalAll}개 기록 · 자동저장 중</div>
+                </div>
+                <div className="hdr-btns" style={{display:"flex",gap:8,alignItems:"center"}}>
+                  <button style={{background:"#6c63ff",color:"#fff",border:"none",borderRadius:8,padding:"8px 14px",fontSize:12,fontWeight:700,cursor:"pointer"}} onClick={()=>triggerImportJSON(handleImport)}>📂 불러오기</button>
+                  <button style={{background:"#4f8ef7",color:"#fff",border:"none",borderRadius:8,padding:"8px 14px",fontSize:12,fontWeight:700,cursor:"pointer"}} onClick={()=>downloadJSON(data)}>⬇️ 백업</button>
+                </div>
+              </div>
+              {importMsg && <div style={{marginTop:10,padding:"8px 14px",background:"#e8fdf0",border:"1px solid #b6e8d0",borderRadius:8,fontSize:12,color:"#2d7a50",fontWeight:600}}>{importMsg}</div>}
+            </div>
+
+            {/* 탭 */}
+            <div style={{display:"flex",gap:0,padding:"12px 24px 0",borderBottom:"1px solid #e0e4f0",background:"#fff",overflowX:"auto"}}>
+              {Object.entries(TAB_CONFIG).map(([id,c]) => (
+                <button key={id}
+                  style={{background:"none",border:"none",borderBottom:tab===id?`2px solid ${c.accent||"#4f8ef7"}`:"2px solid transparent",color:tab===id?(c.accent||"#4f8ef7"):"#aab",fontSize:12,fontWeight:tab===id?700:600,padding:"8px 12px",cursor:"pointer",whiteSpace:"nowrap"}}
+                  onClick={()=>{setTab(id);setShowForm(false);setEditId(null);setFilterVal("전체");setFilterTag("");setSearch("");setSideNote(null);}}>
+                  {c.label}
+                </button>
+              ))}
+            </div>
+
+            {tab==="dashboard" && <Dashboard data={data}/>}
+            {tab==="ai" && <AISearch data={data} onExport={()=>downloadJSON(data)}/>}
+
+            {isListTab && <>
+              <div className="filter-row" style={{display:"flex",gap:10,padding:"14px 24px",alignItems:"center",flexWrap:"wrap"}}>
+                <input className="search-input" style={S.search} placeholder="제목 검색..." value={search} onChange={e=>setSearch(e.target.value)}/>
+                <select style={S.catSelect} value={filterVal} onChange={e=>setFilterVal(e.target.value)}>
+                  <option>전체</option>
+                  {filterOptions.map(o=><option key={o}>{o}</option>)}
+                </select>
+                {filterTag && <span style={{...S.tag,cursor:"pointer"}} onClick={()=>setFilterTag("")}>#{filterTag} ×</span>}
+                {!showForm && <button style={{...S.btnPrimary,background:cfg.accent||"#4f8ef7"}} onClick={()=>{setShowForm(true);setEditId(null);}}>+ 새로 추가</button>}
+              </div>
+
+              {showForm && (tab==="manuals"
+                ? <ManualForm onSave={item=>addItem(cfg.key,item)} onCancel={()=>setShowForm(false)} allNotes={data.notes||[]}/>
+                : <cfg.Form onSave={item=>addItem(cfg.key,item)} onCancel={()=>setShowForm(false)}/>
+              )}
+
+              <div className="card-pad" style={{padding:"0 24px",display:"flex",flexDirection:"column",gap:12,paddingBottom:40}}>
+                {filtered.length===0 && <div style={{textAlign:"center",color:"#bbc",fontSize:13,padding:"60px 0"}}>{cfg.label} 기록이 없어요!</div>}
+                {filtered.map(item =>
+                  editId===item.id
+                    ? (tab==="manuals"
+                      ? <ManualForm key={item.id} initial={item} onSave={u=>updateItem(cfg.key,{...u,id:item.id})} onCancel={()=>setEditId(null)} allNotes={data.notes||[]}/>
+                      : <cfg.Form key={item.id} initial={item} onSave={u=>updateItem(cfg.key,{...u,id:item.id})} onCancel={()=>setEditId(null)}/>)
+                    : tab==="checklists"
+                      ? <ChecklistCard key={item.id} item={item} onEdit={()=>setEditId(item.id)} onDelete={()=>deleteItem(cfg.key,item.id)} onToggle={toggleCheck} onTagClick={setFilterTag}/>
+                      : tab==="manuals"
+                      ? <ManualCard key={item.id} item={item} onEdit={()=>setEditId(item.id)} onDelete={()=>deleteItem(cfg.key,item.id)} onTagClick={setFilterTag} allNotes={data.notes||[]} onOpenNote={setSideNote}/>
+                      : <SimpleCard key={item.id} item={item} onEdit={()=>setEditId(item.id)} onDelete={()=>deleteItem(cfg.key,item.id)} onTagClick={setFilterTag} fields={cfg.fields} accentColor={cfg.accent}/>
+                )}
+              </div>
+            </>}
+          </div>
+
+          {/* 사이드 패널 */}
+          {sideNote && (
+            <div className="side-panel" style={{width:300,borderLeft:"1px solid #e0e4f0",background:"#fff",padding:"20px 18px",overflowY:"auto",position:"sticky",top:0,maxHeight:"100vh",flexShrink:0}}>
+              <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:12}}>
+                <div style={{fontSize:13,fontWeight:800,color:"#6c63ff"}}>📝 연관 노트</div>
+                <button onClick={()=>setSideNote(null)} style={{background:"none",border:"none",fontSize:20,cursor:"pointer",color:"#aab",lineHeight:1}}>×</button>
+              </div>
+              <div style={{fontSize:11,color:"#aab",marginBottom:8}}>{sideNote.date} · {sideNote.category}</div>
+              <div style={{fontSize:15,fontWeight:700,color:"#1a1a2e",marginBottom:14}}>{sideNote.title}</div>
+              {sideNote.special && <><div style={{fontSize:11,fontWeight:700,color:"#888",marginBottom:4}}>📌 특이사항</div><div style={{fontSize:13,color:"#333",lineHeight:1.7,whiteSpace:"pre-line",marginBottom:12}}>{sideNote.special}</div></>}
+              {sideNote.learned && <><div style={{fontSize:11,fontWeight:700,color:"#888",marginBottom:4}}>💡 배운점</div><div style={{fontSize:13,color:"#333",lineHeight:1.7,whiteSpace:"pre-line",marginBottom:12}}>{sideNote.learned}</div></>}
+              {sideNote.memo && <><div style={{fontSize:11,fontWeight:700,color:"#888",marginBottom:4}}>📎 메모</div><div style={{fontSize:13,color:"#333",lineHeight:1.7,whiteSpace:"pre-line"}}>{sideNote.memo}</div></>}
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    const S = {
+      root:{minHeight:"100vh",background:"#f5f6fa",color:"#1a1a2e",fontFamily:"'Apple SD Gothic Neo','Malgun Gothic',sans-serif",paddingBottom:60},
+      tag:{background:"#eef1fb",color:"#6678bb",border:"1px solid #dde2f0",borderRadius:6,padding:"3px 10px",fontSize:12,fontWeight:600},
+      input:{width:"100%",background:"#f8f9fd",border:"1px solid #dde2f0",borderRadius:7,color:"#1a1a2e",padding:"8px 11px",fontSize:13,outline:"none",boxSizing:"border-box"},
+      textarea:{width:"100%",background:"#f8f9fd",border:"1px solid #dde2f0",borderRadius:7,color:"#1a1a2e",padding:"8px 11px",fontSize:13,outline:"none",resize:"vertical",boxSizing:"border-box",fontFamily:"inherit"},
+      label:{fontSize:11,fontWeight:700,color:"#99a",letterSpacing:0.5,marginBottom:4,display:"block"},
+      btnPrimary:{background:"#4f8ef7",color:"#fff",border:"none",borderRadius:8,padding:"8px 16px",fontSize:13,fontWeight:700,cursor:"pointer"},
+      btnGhost:{background:"none",color:"#888",border:"1px solid #dde2f0",borderRadius:8,padding:"8px 16px",fontSize:13,cursor:"pointer"},
+      btnSmall:{background:"#f0f2fa",color:"#666",border:"1px solid #dde2f0",borderRadius:6,padding:"4px 11px",fontSize:12,cursor:"pointer"},
+      search:{flex:1,minWidth:130,background:"#fff",border:"1px solid #dde2f0",borderRadius:8,color:"#1a1a2e",padding:"8px 13px",fontSize:13,outline:"none"},
+      catSelect:{background:"#fff",border:"1px solid #dde2f0",borderRadius:8,color:"#555",padding:"8px 11px",fontSize:13,outline:"none",cursor:"pointer"},
+      card:{background:"#fff",border:"1px solid #e0e4f0",borderRadius:12,padding:"15px 17px",boxShadow:"0 1px 4px rgba(0,0,0,0.04)"},
+      cardTitle:{fontSize:14,fontWeight:700,color:"#1a1a2e"},
+      cardDate:{fontSize:11,color:"#bbc",whiteSpace:"nowrap"},
+      cardBody:{marginTop:14,paddingTop:14,borderTop:"1px solid #eef0f8"},
+      formCard:{background:"#fff",border:"1px solid #4f8ef755",borderRadius:12,padding:"18px 20px",margin:"0 24px 14px",display:"flex",flexDirection:"column",gap:6,boxShadow:"0 2px 12px rgba(79,142,247,0.08)"},
+      chartCard:{background:"#fff",border:"1px solid #e0e4f0",borderRadius:12,padding:"15px 17px"},
+      chartTitle:{fontSize:13,fontWeight:700,color:"#444",marginBottom:8},
+      suggBtn:{background:"#f0f2fa",color:"#6678bb",border:"1px solid #dde2f0",borderRadius:20,padding:"4px 11px",fontSize:12,cursor:"pointer"},
+    };
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App />);
+  </script>
+</body>
+</html>
